@@ -35,3 +35,7 @@ __pycache__/
 htmlcov/
 .DS_Store
 /release/
+
+# AI assistants: project memory and machine-specific settings stay local
+.memory/
+.claude/settings.local.json
