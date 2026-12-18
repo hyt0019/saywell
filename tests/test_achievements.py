@@ -175,7 +175,13 @@ def test_a_dictation_reaches_one_and_the_card_says_so(qt_app, monkeypatch):
     from saywell.app import MainWindow
     from saywell.core import CleanupResult
 
+    class Afternoon(datetime):  # Not at night or early morning, which have their own achievements.
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 18, 15, 0, tzinfo=tz)
+
     monkeypatch.setattr("saywell.ui.read_key", lambda *args, **kwargs: "")
+    monkeypatch.setattr("saywell.app.datetime", Afternoon)
     window = MainWindow(Settings(), native=False)
     try:
         job, _ = window.begin("busy")
