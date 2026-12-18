@@ -859,9 +859,17 @@ class SelectionTranslate:
                 return
             self.open(replace(found, text=text, cut=cut, via="clipboard"), point)
 
+        foreground = user32.GetForegroundWindow()
+
+        def send_copy() -> bool:
+            # Waiting for the keys can take a moment: Ctrl+C only goes to the window that was
+            # checked, never to one switched to meanwhile, such as a terminal it would interrupt.
+            if user32.GetForegroundWindow() != foreground:
+                return False
+            return send_keys((0x11, 0), (0x43, 0), (0x43, 2), (0x11, 2))
+
         copy_selection(
-            QApplication.clipboard(), copied, modifiers_held,
-            lambda: send_keys((0x11, 0), (0x43, 0), (0x43, 2), (0x11, 2)),
+            QApplication.clipboard(), copied, modifiers_held, send_copy,
             user32.GetClipboardSequenceNumber, QTimer.singleShot,
         )
 

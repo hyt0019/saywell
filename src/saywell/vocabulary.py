@@ -394,10 +394,14 @@ _personal_cache: dict[tuple[str, ...], TermIndex] = {}
 
 def personal_index(words: list[str]) -> TermIndex:
     key = tuple(words)
-    if key not in _personal_cache:
+    # Dictation and a meeting may ask at once; the index is returned from a local, never read
+    # back from the cache another thread may just have cleared.
+    index = _personal_cache.get(key)
+    if index is None:
+        index = TermIndex.build(words, min_han=MIN_PERSONAL_HAN)
         _personal_cache.clear()  # Only the current glossary is worth keeping.
-        _personal_cache[key] = TermIndex.build(words, min_han=MIN_PERSONAL_HAN)
-    return _personal_cache[key]
+        _personal_cache[key] = index
+    return index
 
 
 @dataclass

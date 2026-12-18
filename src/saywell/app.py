@@ -752,10 +752,16 @@ class MainWindow(QMainWindow):
             self.set_notice(message)
 
     def install_update(self, installer: Path, version: str):
-        """Let the installer replace the program once nothing is being recorded, typed or edited."""
+        """Let the installer replace the program once nothing is being recorded, typed or edited.
+        The installer stops the running program, so a meeting being recorded, minutes being
+        written or a translation under way are waited for as well."""
         if self.quitting or self.update_cancel.is_set():  # Shut down while waiting.
             return
-        if self.state != "idle" or self.translating or QApplication.activeModalWidget():
+        busy = (
+            self.state != "idle" or self.translating or self.meeting.recording
+            or self.meeting.writing is not None or self.translate_page.running
+        )
+        if busy or QApplication.activeModalWidget():
             QTimer.singleShot(1000, lambda: self.install_update(installer, version))
             return
         try:
@@ -1002,7 +1008,7 @@ class MainWindow(QMainWindow):
             if self.state == "recording" and self.settings.hold_to_talk:
                 return
             self.toggle_recording(True)
-        elif identifier == 2 and self.state == "idle" and self.result.toPlainText().strip():
+        elif identifier == 2 and self.state == "idle" and self.result.toPlainText().strip() and not self.gate.inserted:
             target = current_target()
             if target and target.process != os.getpid():
                 self.from_hotkey = True
@@ -1255,7 +1261,8 @@ class MainWindow(QMainWindow):
             self.translating = False
             self.translate_button.setText("翻译")
             if not isinstance(value, CleanupResult):
-                self.set_notice(f"翻译未完成：{value.message}")
+                if self.gate.generation == generation:  # Not over a newer dictation's notice.
+                    self.set_notice(f"翻译未完成：{value.message}")
             elif self.gate.generation == generation and self.result.toPlainText().strip() == text:
                 # Replace through the cursor so Ctrl+Z brings the untranslated text back.
                 cursor = self.result.textCursor()

@@ -46,9 +46,9 @@ API 地址支持 Base URL（如 `https://api.example.com/v1`）或完整 `/chat/
 
 下载：Hugging Face 上的文件先连 hf-mirror.com 再连 huggingface.co，GitHub 上的文件（silero_vad.onnx、llama.cpp 发布包）先连 github.com，再依次加上 `GITHUB_PROXIES` 里的加速地址前缀；内容由固定摘要校验，镜像无法替换。连不上或 HTTP 错误立即换下一个地址，传输中断带 Range 从 `<文件名>.part` 续传，同一地址连续 `RETRIES` 次没有进展才换下一个。手动取消删除 `.part`，退出程序保留，下次接着下。“导入…”用 `find_models` 按文件名和大小找出所选文件夹里的模型，`download_model` 的 `sources` 先从这些文件夹复制（边复制边算摘要），复制坏的文件再联网下载。手动放进下载位置的模型文件夹（任意名字，往下两层以内）由 `Settings.with_found_models` 找出并记进 `model_paths`，原地使用；当前模型不可用时换成找到的第一个。主窗口在启动、窗口激活和录音前发现当前模型缺失时调用它，模型窗口在激活和更改下载位置时调用，扫描只看文件名和大小，几毫秒。
 
-`kind="llama_server"` 的模型（目前是 Qwen3-ASR Q8_0 GGUF）由 `llama.py` 运行：llama.cpp 官方 Windows CPU 发布包作为模型文件之一固定版本下载并校验，首次使用时只把 `llama-server.exe`、DLL 和许可文件解压到模型文件夹的 `llama.cpp/`。程序在 127.0.0.1 的随机端口启动 llama-server，带随机 API Key，进程放进 Windows 作业对象，程序退出或崩溃时一并结束。识别仍走 `LocalRecognizer` 的分段逻辑，每段以 WAV 通过 `/v1/chat/completions` 的 `input_audio` 发送，回答中 `<asr_text>` 之后的部分是识别文字。
+`kind="llama_server"` 的模型（目前是 Qwen3-ASR Q8_0 GGUF）由 `llama.py` 运行：llama.cpp 官方 Windows CPU 发布包作为模型文件之一固定版本下载并校验，首次使用时只把 `llama-server.exe`、DLL 和许可文件解压到数据目录的 `engines/<压缩包名>/`。模型文件夹可能是从网盘拿来、只按文件名和大小认出的模型包，所以解压前先按目录里的 SHA-256 校验压缩包，不符就报错、不运行；0.8.4 及以前解压在模型文件夹里的 `llama.cpp/` 不再使用，删除模型时一并清掉。程序在 127.0.0.1 的随机端口启动 llama-server，带随机 API Key，进程放进 Windows 作业对象，程序退出或崩溃时一并结束。识别仍走 `LocalRecognizer` 的分段逻辑，每段以 WAV 通过 `/v1/chat/completions` 的 `input_audio` 发送，回答中 `<asr_text>` 之后的部分是识别文字。
 
-GPU 加速：`AsrModel.gpu=True` 的模型（Qwen3-ASR）同时带有 llama.cpp 的 Vulkan 发布包，解压到 `llama.cpp-vulkan/`。设置中开启 GPU 加速后，先用 Vulkan 版加 `-ngl 999 -lv 4` 启动；只有日志里出现 `using device …` 才算用上了显卡（没有可用显卡时它照样打印“offloaded N/N layers to GPU”，不能作为依据），否则关掉它、把日志留成 `llama-server-gpu.log`，改用 CPU 版启动，并在结果下方提示一次。有独显和核显时 llama.cpp 自己选独显。Vulkan 在新机器上第一次识别要编译着色器（RTX 5080 上约 5 秒），之后由驱动缓存。卡片上的速度仍是 CPU 实测值，不写 GPU 速度。
+GPU 加速：`AsrModel.gpu=True` 的模型（Qwen3-ASR）同时带有 llama.cpp 的 Vulkan 发布包，同样校验后解压到 `engines/` 下。设置中开启 GPU 加速后，先用 Vulkan 版加 `-ngl 999 -lv 4` 启动；只有日志里出现 `using device …` 才算用上了显卡（没有可用显卡时它照样打印“offloaded N/N layers to GPU”，不能作为依据），否则关掉它、把日志留成 `llama-server-gpu.log`，改用 CPU 版启动，并在结果下方提示一次。有独显和核显时 llama.cpp 自己选独显。Vulkan 在新机器上第一次识别要编译着色器（RTX 5080 上约 5 秒），之后由驱动缓存。卡片上的速度仍是 CPU 实测值，不写 GPU 速度。
 
 `seconds_per_minute` 是本机实测识别 60 秒语音的耗时，卡片上统一显示为“60 秒语音约 X 秒”。新增模型时补上分类、实测速度和模型主页，并实测能下载、校验、加载和识别；许可协议记录在 THIRD_PARTY_NOTICES.md。
 

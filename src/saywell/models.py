@@ -181,7 +181,8 @@ LLAMA_CPP_VULKAN = ModelFile(
     32220792,
     "f62bbf1ce154911ce37a381b9b308893b064301ecb7512f30c7c2abf7f812e75",
 )
-# The servers and their libraries are unpacked here, inside the model folder, on first use.
+# Versions before 0.8.5 unpacked the servers here, inside the model folder. They are now unpacked
+# into the app's own folder (llama.unpack_engine); these names only clean up what is left.
 ENGINE_DIR = "llama.cpp"
 GPU_ENGINE_DIR = "llama.cpp-vulkan"
 _qwen3 = _hf("ggml-org/Qwen3-ASR-0.6B-GGUF", "928ab958557df9aa2ef1c93e0e83c7ad0933fae2")

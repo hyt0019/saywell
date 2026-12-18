@@ -284,8 +284,13 @@ def installed_here() -> bool:
     return isinstance(location, str) and Path(location) == Path(sys.executable).parent
 
 
+# PowerShell ends a single-quoted string at any of these, not only at the ASCII one; doubling
+# each keeps it as text. A user name such as O’Brien is in every path given to the installer.
+SINGLE_QUOTES = "'\u2018\u2019\u201a\u201b"
+
+
 def _quoted(text: str) -> str:
-    return "'" + text.replace("'", "''") + "'"
+    return "'" + "".join(char * 2 if char in SINGLE_QUOTES else char for char in text) + "'"
 
 
 def install_command(installer: Path, version: str, program: Path, log: Path) -> str:

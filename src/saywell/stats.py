@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime, timedelta, timezone
@@ -56,7 +57,10 @@ class Day:
     @classmethod
     def from_dict(cls, data: dict) -> Day:
         names = {field.name for field in fields(cls)}
-        return cls(**{key: value for key, value in data.items() if key in names and isinstance(value, (int, float))})
+        return cls(**{
+            key: value for key, value in data.items()
+            if key in names and isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        })
 
 
 class StatsStore:
@@ -65,12 +69,16 @@ class StatsStore:
         self.days: dict[str, Day] = {}
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-            for key, value in raw.get("days", {}).items():
-                date.fromisoformat(key)
-                if isinstance(value, dict):
-                    self.days[key] = Day.from_dict(value)
+            days = raw.get("days", {}).items()
         except (OSError, ValueError, AttributeError):
-            self.days = {}
+            return
+        for key, value in days:
+            try:
+                date.fromisoformat(key)
+            except (TypeError, ValueError):
+                continue  # One damaged day is dropped, not the whole history.
+            if isinstance(value, dict):
+                self.days[key] = Day.from_dict(value)
 
     @classmethod
     def empty(cls) -> StatsStore:

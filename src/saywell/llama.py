@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import httpx
 import numpy as np
 
-from .models import ENGINE_DIR, GPU_ENGINE_DIR, ModelError
+from .models import LLAMA_CPP, LLAMA_CPP_VULKAN, ModelError, verify_file
 from .settings import data_dir
 
 SERVER = "llama-server.exe"
@@ -53,14 +53,32 @@ def _kill_with_app(process: subprocess.Popen) -> None:
         pass
 
 
-def unpack_engine(archive: Path, target: Path) -> Path:
-    """Extract llama-server and its libraries once; the archive itself stays for verification."""
+ENGINES = {spec.name: spec for spec in (LLAMA_CPP, LLAMA_CPP_VULKAN)}
+
+
+def engines_dir() -> Path:
+    return data_dir() / "engines"
+
+
+def unpack_engine(archive: Path) -> Path:
+    """Extract llama-server and its libraries once, into the app's own folder.
+
+    The archive sits in the model folder, which may be a model pack from a cloud drive put there
+    by hand and only matched by file names and sizes. So nothing in it runs until the archive
+    matches the catalog's digest, and a llama.cpp folder found already unpacked there (as older
+    versions did) is never used."""
+    spec = ENGINES.get(archive.name)
+    if spec is None:
+        raise ModelError(f"不认识的语音引擎文件：{archive.name}")
+    target = engines_dir() / archive.stem
     server = target / SERVER
     marker = target / ".source"
-    stamp = f"{archive.name} {archive.stat().st_size}"
-    if server.is_file() and marker.is_file() and marker.read_text(encoding="utf-8") == stamp:
+    if server.is_file() and marker.is_file() and marker.read_text(encoding="utf-8") == spec.digest:
         return server
+    if not verify_file(archive, spec):
+        raise ModelError("语音引擎文件不完整或被改动过，请在“语音模型”里校验并修复这个模型。")
     target.mkdir(parents=True, exist_ok=True)
+    marker.unlink(missing_ok=True)  # Until every file is written.
     with zipfile.ZipFile(archive) as bundle:
         for entry in bundle.infolist():
             name = Path(entry.filename).name
@@ -71,7 +89,7 @@ def unpack_engine(archive: Path, target: Path) -> Path:
             )
             if name == SERVER or library or name.startswith("LICENSE"):
                 (target / name).write_bytes(bundle.read(entry))
-    marker.write_text(stamp, encoding="utf-8")
+    marker.write_text(spec.digest, encoding="utf-8")
     return server
 
 
@@ -123,7 +141,7 @@ class LlamaServerRecognizer:
         self.gpu_problem = ""
         if use_gpu and gpu_engine is not None:
             try:
-                self._start(unpack_engine(gpu_engine, gpu_engine.parent / GPU_ENGINE_DIR), model, mmproj, threads, gpu=True)
+                self._start(unpack_engine(gpu_engine), model, mmproj, threads, gpu=True)
                 self.device = self._gpu_device()
                 if self.device:
                     return
@@ -135,7 +153,7 @@ class LlamaServerRecognizer:
                 self.log.replace(self.log.with_name("llama-server-gpu.log"))
             except OSError:
                 pass
-        self._start(unpack_engine(engine, engine.parent / ENGINE_DIR), model, mmproj, threads, gpu=False)
+        self._start(unpack_engine(engine), model, mmproj, threads, gpu=False)
 
     def _start(self, server: Path, model: Path, mmproj: Path, threads: int, gpu: bool) -> None:
         with socket.socket() as probe:
@@ -163,8 +181,11 @@ class LlamaServerRecognizer:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         _kill_with_app(self.process)
+        # trust_env=False: the server is on this computer, so never through a system proxy, which
+        # httpx would otherwise use for 127.0.0.1 too (Windows' proxy bypass list does not reach it).
         self.client = httpx.Client(
-            base_url=self.url, headers={"Authorization": f"Bearer {self.key}"}, timeout=httpx.Timeout(60, connect=5)
+            base_url=self.url, headers={"Authorization": f"Bearer {self.key}"}, timeout=httpx.Timeout(60, connect=5),
+            trust_env=False,
         )
         try:
             self._wait_ready()

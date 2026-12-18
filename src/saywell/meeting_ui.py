@@ -1665,6 +1665,8 @@ class MeetingPage(QWidget):
         self.writing: threading.Event | None = None  # Set to cancel the minutes being written.
         self.preparing = False  # Notes on a long meeting's finished parts are being written.
         self.parts: dict = {}  # Those notes, for the meeting in self.store (saved as parts.dat).
+        # Guards self.parts: prepare_minutes and write_minutes may both be filling it.
+        self.parts_lock = threading.Lock()
         self.stopping = threading.Event()  # Set on quitting, to stop writing notes.
         self.next_prepare = 0.0
         self.opened = ""  # The title of a meeting opened from the list (not just recorded).
@@ -2195,7 +2197,7 @@ class MeetingPage(QWidget):
                 self.main.record_minutes_usage(result.usage)
                 self.main.achieve(lambda tally: tally.minutes_written(result.template))
                 try:
-                    store.save("parts", cache)
+                    store.save("parts", self.parts_copy(cache))
                     store.save("minutes", minutes_record(result))
                 except OSError:
                     pass
@@ -2235,7 +2237,7 @@ class MeetingPage(QWidget):
             base_url=settings.api_base_url,
         )
         glossary = Vocabulary.for_settings(settings).glossary_for(" ".join(line.text for line in lines[-200:]))
-        return MinutesWriter(client, cache, glossary)
+        return MinutesWriter(client, cache, glossary, self.parts_lock)
 
     def prepare_minutes(self):
         """Every minute of a long meeting: note the parts already finished, in the background."""
@@ -2267,11 +2269,16 @@ class MeetingPage(QWidget):
             if usage:
                 self.main.record_minutes_usage(usage)
                 try:
-                    store.save("parts", cache)
+                    store.save("parts", self.parts_copy(cache))
                 except OSError:
                     pass
 
         run_task(self, work, done)
+
+    def parts_copy(self, cache: dict) -> dict:
+        """The cache as it is now, to be saved while a writer may still be adding to it."""
+        with self.parts_lock:
+            return dict(cache)
 
     def show_minutes(self, minutes: Minutes | None):
         self.minutes = minutes

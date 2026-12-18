@@ -315,11 +315,50 @@ class PasteError(RuntimeError):
     pass
 
 
+# Clipboard data carrying these formats (a DWORD of zero) stays out of the Win+V clipboard
+# history and cloud clipboard sync. Unlike ExcludeClipboardContentFromMonitorProcessing they do
+# not hide it from other clipboard listeners, so remote desktops and virtual machines still get it.
+UNRECORDED = ("CanIncludeInClipboardHistory", "CanUploadToCloudClipboard")
+
+
+def unrecorded(mime):
+    """Mark clipboard data so that Windows keeps no record of it: text that is on the clipboard
+    only to be pasted, and what was there before, put back afterwards."""
+    for name in UNRECORDED:
+        mime.setData(f'application/x-qt-windows-mime;value="{name}"', b"\0\0\0\0")
+    return mime
+
+
+def clipboard_copy(clipboard):
+    """What is on the clipboard now, to be put back later. Qt hands out an image (a screenshot,
+    say) only as an image, never as bytes, so it is copied that way."""
+    from PySide6.QtCore import QMimeData
+
+    copy = QMimeData()
+    mime = clipboard.mimeData()
+    if mime:
+        for name in mime.formats():
+            if name != "application/x-qt-image":
+                copy.setData(name, mime.data(name))
+        if mime.hasImage():
+            copy.setImageData(mime.imageData())
+    return copy
+
+
+def put_back(clipboard, copy) -> None:
+    """Put back what clipboard_copy took, without a second clipboard history entry for it."""
+    if copy.formats():
+        clipboard.setMimeData(unrecorded(copy))
+    else:
+        clipboard.clear()  # It was empty.
+
+
 def paste_text(text: str, target: InputTarget, clipboard, restore_callback=None, keep_result: bool = False,
                single_line: bool = True) -> None:
     """Paste once, with a focus check immediately before the Win32 input call.
 
-    keep_result leaves the pasted text on the clipboard instead of restoring the previous content.
+    keep_result leaves the pasted text on the clipboard instead of restoring the previous content,
+    as an ordinary copy; otherwise the text never reaches the clipboard history.
     single_line (dictation) joins the lines; a translation replacing a selection keeps them."""
     from PySide6.QtCore import QMimeData
 
@@ -336,17 +375,18 @@ def paste_text(text: str, target: InputTarget, clipboard, restore_callback=None,
     )
     if modifiers_held():
         raise PasteError("请松开快捷键后重试输入。")
-    original = QMimeData()
-    mime = clipboard.mimeData()
-    if mime:
-        for format_name in mime.formats():
-            original.setData(format_name, mime.data(format_name))
-    clipboard.setText(text)
+    original = clipboard_copy(clipboard)
+    if keep_result:
+        clipboard.setText(text)
+    else:
+        pasted = QMimeData()
+        pasted.setText(text)
+        clipboard.setMimeData(unrecorded(pasted))
     sequence = user32.GetClipboardSequenceNumber()
 
     def restore():
         if not keep_result and user32.GetClipboardSequenceNumber() == sequence:
-            clipboard.setMimeData(original)
+            put_back(clipboard, original)
         if restore_callback:
             restore_callback()
 

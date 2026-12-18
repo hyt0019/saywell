@@ -376,6 +376,8 @@ class MeetingRecorder:
         self.order = itertools.count()
         self.condition = threading.Condition()
         self.stopping = threading.Event()
+        # Held while captures are stopped, and while _watch_apps swaps one in: none started then is missed.
+        self.captures_lock = threading.Lock()
         self.listened = threading.Event()
         self.threads: list[threading.Thread] = []
         self.slow = False
@@ -451,10 +453,11 @@ class MeetingRecorder:
 
     def stop(self) -> None:
         """Stop recording; what was already heard is still recognized, then on_finished."""
-        for source in self.sources:
-            if source.capture is not None:
-                source.capture.stop()
-        self.stopping.set()
+        with self.captures_lock:
+            for source in self.sources:
+                if source.capture is not None:
+                    source.capture.stop()
+            self.stopping.set()
 
     def close(self, timeout: float = 5.0) -> None:
         """Stop and wait for the threads, as when quitting; speech still waiting is not recognized."""
@@ -583,8 +586,12 @@ class MeetingRecorder:
                 replacement.start()
             except AudioError:
                 continue
-            source.capture.stop()
-            source.capture = replacement
+            with self.captures_lock:
+                if self.stopping.is_set():  # Stopped meanwhile: the new capture must not go on.
+                    replacement.stop()
+                    return
+                old, source.capture = source.capture, replacement
+            old.stop()
         gone = all(not process_running(source.capture.pid) for source in apps)
         if gone and not apps[0].gone:
             self.on_problem("所选应用已关闭。重新打开后会接着记录它的声音，麦克风照常记录。")
@@ -606,6 +613,9 @@ class MeetingRecorder:
                     break
                 item = heapq.heappop(self.waiting)
                 self.waiting_samples -= item.clip.size
+            if failures >= 3:  # Recording stopped after repeated errors: the rest is let go.
+                item.clip = None
+                continue
             self.recognizing = True
             try:
                 text = self.recognize(item.clip).strip()

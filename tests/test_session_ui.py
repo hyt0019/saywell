@@ -407,6 +407,9 @@ def test_copy_edited_text_is_always_single_line(window, result):
     assert QApplication.clipboard().text() == "第一句。 第二句。 结束。"
 
 
+UNRECORDED_FORMAT = 'application/x-qt-windows-mime;value="CanIncludeInClipboardHistory"'
+
+
 @pytest.mark.parametrize(
     "class_name", ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "mintty", "Chrome_WidgetWin_1"]
 )
@@ -444,6 +447,7 @@ def test_terminal_and_regular_paste_are_single_line_without_enter(window, monkey
     else:
         windows.paste_text("第一句。\r\n第二句。\u2028结束。\t\x00\x1b\n", target, clipboard)
     assert clipboard.text() == "第一句。 第二句。 结束。"
+    assert clipboard.mimeData().hasFormat(UNRECORDED_FORMAT)  # Never in the Win+V history.
     modifier, key = (0x11, 0x56) if class_name == "Chrome_WidgetWin_1" else (0x10, 0x2D)
     modifier_scan = windows.user32.MapVirtualKeyW(modifier, 4) & 0xFF
     key_scan = windows.user32.MapVirtualKeyW(key, 4) & 0xFF
@@ -458,6 +462,27 @@ def test_terminal_and_regular_paste_are_single_line_without_enter(window, monkey
     assert sent[4:] == (sent[2:4] if partial_send else [])
     timers[0]()
     assert clipboard.text() == "previous clipboard"
+    assert clipboard.mimeData().hasFormat(UNRECORDED_FORMAT)  # Put back without a second entry.
+
+
+def test_what_was_on_the_clipboard_comes_back_even_an_image_or_nothing(window):
+    from PySide6.QtGui import QColor, QImage
+    from saywell.windows import clipboard_copy, put_back
+
+    clipboard = QApplication.clipboard()
+    image = QImage(4, 3, QImage.Format.Format_RGB32)
+    image.fill(QColor("coral"))
+    clipboard.setImage(image)  # A screenshot: Qt gives no bytes for it.
+    saved = clipboard_copy(clipboard)
+    clipboard.setText("结果")
+    put_back(clipboard, saved)
+    assert clipboard.image().pixelColor(0, 0) == QColor("coral")
+    clipboard.clear()
+    saved = clipboard_copy(clipboard)
+    clipboard.setText("结果")
+    put_back(clipboard, saved)
+    mime = clipboard.mimeData()
+    assert mime is None or not mime.formats()  # Empty again, not just two history flags.
 
 
 def test_paste_can_leave_result_on_clipboard(window, monkeypatch):
@@ -479,6 +504,7 @@ def test_paste_can_leave_result_on_clipboard(window, monkeypatch):
     windows.paste_text("游戏里的话。", target, clipboard, lambda: restored.append(True), keep_result=True)
     timers[0]()
     assert clipboard.text() == "游戏里的话。"
+    assert not clipboard.mimeData().hasFormat(UNRECORDED_FORMAT)  # An ordinary copy.
     assert restored == [True]
 
 
@@ -729,6 +755,13 @@ def test_installing_waits_for_the_current_task_and_never_runs_after_shutdown(win
     window.install_update(tmp_path / "a.exe", "99.0")  # Retried in a second.
     assert started == []
     window.state = "idle"
+    # The installer would stop a meeting being recorded, or minutes on their way.
+    for name, busy in (("state", "recording"), ("writing", object())):
+        before = getattr(window.meeting, name)
+        monkeypatch.setattr(window.meeting, name, busy)
+        window.install_update(tmp_path / "a.exe", "99.0")
+        assert started == []
+        monkeypatch.setattr(window.meeting, name, before)
     window.install_update(tmp_path / "a.exe", "99.0")
     assert started == ["99.0"]
     window.shutdown()

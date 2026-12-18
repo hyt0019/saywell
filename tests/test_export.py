@@ -85,3 +85,17 @@ def test_file_names_keep_to_what_windows_allows():
     assert file_name("11月3日 15:13 的会议") == "11月3日 15：13 的会议"
     assert file_name('a/b\\c*?"<>|') == "abc"
     assert file_name(" .. ") == "会议"
+    assert file_name("con") == "con 会议" and file_name("NUL.txt") == "NUL.txt 会议"
+    assert file_name("周会\x07") == "周会" and file_name("Console") == "Console"
+
+
+def test_word_files_leave_out_characters_xml_does_not_allow(tmp_path):
+    import zipfile
+
+    path = tmp_path / "会议.docx"
+    save(path, [("title", "周会\x01"), ("paragraph", "第一句\x0b第二句\x00。")])
+    with zipfile.ZipFile(path) as archive:
+        document = archive.read("word/document.xml").decode("utf-8")
+        core = archive.read("docProps/core.xml").decode("utf-8")
+    assert "第一句第二句。" in document and "\x00" not in document and "\x0b" not in document
+    assert "周会" in core and "\x01" not in core

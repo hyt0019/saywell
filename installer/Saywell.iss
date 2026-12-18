@@ -95,6 +95,11 @@ var
 begin
   Folder := ExpandConstant('{app}') + '\';
   StringChangeEx(Folder, '''', '''''', True);
+  { PowerShell also ends a quoted string at the curly single quotes, as in a user name like O'Brien typed with one. }
+  StringChangeEx(Folder, #$2018, #$2018#$2018, True);
+  StringChangeEx(Folder, #$2019, #$2019#$2019, True);
+  StringChangeEx(Folder, #$201A, #$201A#$201A, True);
+  StringChangeEx(Folder, #$201B, #$201B#$201B, True);
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process Saywell, BetterVoiceInput -ErrorAction SilentlyContinue | ' +
     'Where-Object { $_.Path -and $_.Path.StartsWith(''' + Folder + ''', [System.StringComparison]::OrdinalIgnoreCase) } | ' +

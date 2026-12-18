@@ -551,9 +551,15 @@ class HandlerObject(Structure):
     _fields_ = [("table", POINTER(HandlerTable))]
 
 
+# Every completion handler handed to Windows, kept for the life of the process: Windows may call
+# it (ActivateCompleted, then Release) after activate_loopback has given up waiting or returned,
+# and its functions must still be there. A few hundred bytes for each meeting app captured.
+_HANDLERS: list[CompletionHandler] = []
+
+
 class CompletionHandler:
     """A minimal IActivateAudioInterfaceCompletionHandler (agile, so Windows may call it on any
-    thread). It lives as long as this Python object; activation finishes before that."""
+    thread). Its reference count is ignored; _HANDLERS keeps it alive instead."""
 
     def __init__(self):
         self.done = threading.Event()
@@ -590,6 +596,7 @@ def activate_loopback(pid: int) -> c_void_p:
     variant = PROPVARIANT(vt=VT_BLOB)
     variant.blob = BLOB(ctypes.sizeof(params), ctypes.addressof(params))
     handler = CompletionHandler()
+    _HANDLERS.append(handler)
     operation = c_void_p()
     activate(PROCESS_LOOPBACK, byref(IID_IAudioClient), byref(variant), handler.pointer, byref(operation))
     try:

@@ -306,3 +306,10 @@ def test_install_command_quotes_paths_and_starts_the_program_again():
         r"Start-Process -FilePath 'C:\Users\O''Brien\AppData\Local\Programs\Saywell\Saywell.exe' "
         r"-ArgumentList '--updated','9.9.0'"
     )
+
+
+def test_install_command_keeps_curly_quotes_in_paths():
+    from saywell.updates import _quoted
+
+    # PowerShell would end the string at ’ just as at ', so each is doubled.
+    assert _quoted("C:\\Users\\O\u2019Brien\\it's") == "'C:\\Users\\O\u2019\u2019Brien\\it''s'"

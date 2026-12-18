@@ -25,7 +25,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 
 from .capture import CLSCTX_ALL, GUID, com_thread, guid, method, ole32, process_details, release
-from .windows import HOOKPROC, user32
+from .windows import HOOKPROC, clipboard_copy, put_back, user32
 from .windows import kernel32 as k32
 
 CLSID_CUIAutomation8 = guid("E22AD333-B25F-460C-83D0-0581107395C9")
@@ -289,13 +289,16 @@ class Automation:
                 if pattern:
                     try:
                         text, rects = _selected_text(pattern)
+                        editable = _editable(current)
                     finally:
                         release(pattern)
+                        if current is not element:  # An ancestor: released here, as below.
+                            release(current)
                     text, cut = clip(text)
                     if not text:
                         return nothing
                     last = rects[-1] if rects else None
-                    return Selection(text, exe, pid, window, last, _editable(current), cut, area=union(rects))
+                    return Selection(text, exe, pid, window, last, editable, cut, area=union(rects))
                 parent = c_void_p()
                 try:
                     method(self.walker, PARENT_ELEMENT, c_void_p, POINTER(c_void_p))(current, byref(parent))
@@ -382,13 +385,7 @@ def copy_selection(clipboard, done: Callable[[str], None], wait_keys: Callable[[
     """Copy the selection with Ctrl+C and hand its text to `done` ("" if nothing came), then put
     the clipboard back. Runs on the GUI thread in small steps: first the shortcut's keys must be
     up (Alt held with Ctrl+C would be another shortcut), then the copy has a moment to land."""
-    from PySide6.QtCore import QMimeData
-
-    saved = QMimeData()
-    mime = clipboard.mimeData()
-    if mime:
-        for name in mime.formats():
-            saved.setData(name, mime.data(name))
+    saved = clipboard_copy(clipboard)
     started = time.monotonic()
     state = {"before": 0, "sent": 0.0}
 
@@ -412,7 +409,7 @@ def copy_selection(clipboard, done: Callable[[str], None], wait_keys: Callable[[
                 done("")  # Nothing selected, or the program does not copy.
             return
         text = clipboard.text()
-        clipboard.setMimeData(saved)  # What the user had copied comes back.
+        put_back(clipboard, saved)  # What the user had copied comes back.
         done(text)
 
     step()

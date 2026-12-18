@@ -253,13 +253,15 @@ def add_usage(total: dict, usage: dict) -> None:
 
 class MinutesWriter:
     """Writes minutes with the API in `client`; `cache` holds the notes of parts already written,
-    keyed by their text, and is updated in place (the caller saves it with the meeting)."""
+    keyed by their text, and is updated in place (the caller saves it with the meeting). Writers
+    sharing a cache share its `lock` too: minutes asked for while the parts are being prepared."""
 
-    def __init__(self, client: ApiCleaner, cache: dict | None = None, glossary: list[str] | None = None):
+    def __init__(self, client: ApiCleaner, cache: dict | None = None, glossary: list[str] | None = None,
+                 lock: threading.Lock | None = None):
         self.client = client
         self.cache = cache if cache is not None else {}
         self.glossary = glossary or []
-        self.lock = threading.Lock()
+        self.lock = lock or threading.Lock()
 
     def write(
         self, lines: list[Line], template_id: str, labels: bool, cancel: threading.Event | None = None,

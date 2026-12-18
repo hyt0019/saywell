@@ -2206,7 +2206,7 @@ class SettingsDialog(QDialog):
         self.keep_in_clipboard = toggle(settings.keep_in_clipboard)
         typing.row(
             "输入后把结果留在剪贴板",
-            "适合游戏等打不开输入框的场合，之后按 Ctrl+V 粘贴。关闭时恢复原来的剪贴板。",
+            "适合游戏等打不开输入框的场合，之后按 Ctrl+V 粘贴。关闭时恢复原来的剪贴板，结果也不会留在剪贴板历史（Win+V）里。",
             self.keep_in_clipboard,
         )
         layout.addWidget(typing)
@@ -2948,9 +2948,15 @@ def delete_model_files(model: AsrModel, directory: Path) -> None:
     for spec in model.files:
         (directory / spec.name).unlink(missing_ok=True)
     if model.kind == "llama_server":
-        # Unpacked from the downloaded archives.
+        from .llama import ENGINES, engines_dir
+
+        # Unpacked from the downloaded archives: by 0.8.4 and earlier into the model folder, now
+        # into the app's own (another such model unpacks its engine again, checked, when used).
         shutil.rmtree(directory / ENGINE_DIR, ignore_errors=True)
         shutil.rmtree(directory / GPU_ENGINE_DIR, ignore_errors=True)
+        for spec in model.files:
+            if spec.name in ENGINES:
+                shutil.rmtree(engines_dir() / Path(spec.name).stem, ignore_errors=True)
     folders = sorted({(directory / spec.name).parent for spec in model.files}, key=lambda p: len(p.parts))
     for folder in reversed(folders):
         if folder != directory or model.folder:
@@ -3294,6 +3300,9 @@ class ModelDialog(QDialog):
             card.setVisible(shown)
 
     def done(self, result):
+        for card in self.cards.values():  # A try still listening ends with the window.
+            if card.stop_recording is not None:
+                card.stop_recording.set()
         for signal, slot in (
             (self.downloads.progress, self.on_progress),
             (self.downloads.finished, self.on_finished),

@@ -47,10 +47,15 @@ def document_blocks(
     return blocks
 
 
+# Names Windows keeps for devices, with or without an extension: "CON.docx" cannot be saved.
+RESERVED = re.compile(r"(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?", re.IGNORECASE)
+
+
 def file_name(title: str) -> str:
     """A file name from the meeting's title, without what Windows does not allow."""
-    name = re.sub(r'[\\/*?"<>|]', "", title.replace(":", "："))
-    return name.strip(" .") or "会议"
+    name = re.sub(r'[\\/*?"<>|\x00-\x1f]', "", title.replace(":", "："))
+    name = name.strip(" .")
+    return f"{name} 会议" if RESERVED.fullmatch(name) else name or "会议"
 
 
 def save(path: Path, blocks: list[tuple[str, object]]) -> None:
@@ -142,8 +147,14 @@ STYLES = (
 )
 
 
+# Characters XML 1.0 does not allow at all; one of them, even typed by mistake, makes Word call
+# the whole document damaged.
+NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
 def run(text: str, bold: bool = False, color: str = "") -> str:
     props = ("<w:b/>" if bold else "") + (f'<w:color w:val="{color}"/>' if color else "")
+    text = NOT_XML.sub("", text)
     return f'<w:r>{f"<w:rPr>{props}</w:rPr>" if props else ""}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
 
 
@@ -195,7 +206,7 @@ def write_docx(path: Path, blocks: list[tuple[str, object]]) -> None:
         archive.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS)
         archive.writestr("word/document.xml", document)
         archive.writestr("word/styles.xml", STYLES)
-        archive.writestr("docProps/core.xml", CORE.format(title=escape(title)))
+        archive.writestr("docProps/core.xml", CORE.format(title=escape(NOT_XML.sub("", title))))
     temp.replace(path)
 
 

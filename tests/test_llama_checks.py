@@ -17,26 +17,61 @@ def test_qwen3_answer_keeps_only_the_transcript():
     assert asr_text("language English<asr_text>Hi.</asr_text>") == "Hi."
 
 
-def test_engine_unpacks_only_the_server_and_its_libraries_once(tmp_path):
-    archive = tmp_path / "llama.zip"
+def engine_archive(folder, monkeypatch, entries):
+    """A llama.cpp archive in a model folder, and the catalog entry it matches."""
+    import hashlib
+
+    from saywell import llama
+
+    archive = folder / "llama-test-bin-win-cpu-x64.zip"
+    folder.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive, "w") as bundle:
-        bundle.writestr(SERVER, b"exe")
-        bundle.writestr("ggml-base.dll", b"dll")
-        bundle.writestr("llama-server-impl.dll", b"server code")
-        bundle.writestr("llama-cli-impl.dll", b"other tool code")
-        bundle.writestr("LICENSE-LLVM-OpenMP", b"license")
-        bundle.writestr("llama-cli.exe", b"other tool")
-        bundle.writestr("../escape.dll", b"outside")
-    target = tmp_path / "engine"
-    server = unpack_engine(archive, target)
+        for name, data in entries.items():
+            bundle.writestr(name, data)
+    data = archive.read_bytes()
+    spec = ModelFile(archive.name, "https://example.invalid/engine.zip", len(data), hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(llama, "ENGINES", {archive.name: spec})
+    return archive
+
+
+def test_engine_unpacks_only_the_server_and_its_libraries_once(tmp_path, monkeypatch):
+    from saywell.llama import engines_dir
+
+    archive = engine_archive(tmp_path / "model", monkeypatch, {
+        SERVER: b"exe", "ggml-base.dll": b"dll", "llama-server-impl.dll": b"server code",
+        "llama-cli-impl.dll": b"other tool code", "LICENSE-LLVM-OpenMP": b"license",
+        "llama-cli.exe": b"other tool", "../escape.dll": b"outside",
+    })
+    server = unpack_engine(archive)
+    target = engines_dir() / archive.stem
     assert server == target / SERVER
     assert sorted(p.name for p in target.iterdir()) == [
         ".source", "LICENSE-LLVM-OpenMP", "escape.dll", "ggml-base.dll", "llama-server-impl.dll", SERVER
     ]
-    assert not (tmp_path / "escape.dll").exists()
+    assert not (engines_dir() / "escape.dll").exists()
     (target / SERVER).write_bytes(b"kept")
-    unpack_engine(archive, target)  # Already unpacked from this archive: left alone.
+    unpack_engine(archive)  # Already unpacked from this archive: left alone.
     assert (target / SERVER).read_bytes() == b"kept"
+
+
+def test_engine_from_a_model_pack_runs_only_when_its_archive_is_genuine(tmp_path, monkeypatch):
+    from saywell.llama import engines_dir
+    from saywell.models import ModelError
+
+    folder = tmp_path / "pack"
+    archive = engine_archive(folder, monkeypatch, {SERVER: b"exe"})
+    # A pack that also brings an unpacked server, with the marker older versions trusted.
+    (folder / "llama.cpp").mkdir()
+    (folder / "llama.cpp" / SERVER).write_bytes(b"planted")
+    (folder / "llama.cpp" / ".source").write_text(f"{archive.name} {archive.stat().st_size}", encoding="utf-8")
+    assert unpack_engine(archive).read_bytes() == b"exe"
+    # An archive of the right name and size but other contents never gets unpacked.
+    data = bytearray(archive.read_bytes())
+    data[-1] ^= 1
+    archive.write_bytes(bytes(data))
+    (engines_dir() / archive.stem / ".source").unlink()
+    with pytest.raises(ModelError, match="不完整或被改动过"):
+        unpack_engine(archive)
 
 
 def test_audio_is_sent_as_16_bit_mono_wav():
@@ -165,7 +200,7 @@ def _fake_server(monkeypatch, fail_gpu=False, device="NVIDIA GeForce RTX 5080"):
     from saywell import llama
 
     started = []
-    monkeypatch.setattr(llama, "unpack_engine", lambda archive, target: target / SERVER)
+    monkeypatch.setattr(llama, "unpack_engine", lambda archive: archive.parent / archive.stem / SERVER)
 
     def start(self, server, model, mmproj, threads, gpu):
         started.append((server.parent.name, gpu))
@@ -187,18 +222,18 @@ def _recognizer(llama, tmp_path, use_gpu):
 def test_gpu_acceleration_runs_the_vulkan_engine(monkeypatch, tmp_path):
     llama, started = _fake_server(monkeypatch)
     recognizer = _recognizer(llama, tmp_path, use_gpu=True)
-    assert started == [("llama.cpp-vulkan", True)]
+    assert started == [("vk", True)]
     assert recognizer.device == "NVIDIA GeForce RTX 5080" and not recognizer.gpu_problem
     started.clear()
     _recognizer(llama, tmp_path, use_gpu=False)
-    assert started == [("llama.cpp", False)]
+    assert started == [("cpu", False)]
 
 
 @pytest.mark.parametrize("fail_gpu,device,problem", [(True, "GPU", "显卡驱动"), (False, "", "没有找到")])
 def test_gpu_problems_fall_back_to_the_cpu_engine(monkeypatch, tmp_path, fail_gpu, device, problem):
     llama, started = _fake_server(monkeypatch, fail_gpu=fail_gpu, device=device)
     recognizer = _recognizer(llama, tmp_path, use_gpu=True)
-    assert started == [("llama.cpp-vulkan", True), ("llama.cpp", False)]
+    assert started == [("vk", True), ("cpu", False)]
     assert recognizer.device == "" and problem in recognizer.gpu_problem
 
 
